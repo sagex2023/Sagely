@@ -63,7 +63,8 @@ def scenarios(pick) -> list[dict]:
 
 def key_numbers(pick) -> dict:
     """Worst case, best case and breakeven in dollars for the card."""
-    grid = np.linspace(0.0, pick.spot * 3.0, 3001)
+    kinks = [l.strike for l in pick.legs if l.strike]
+    grid = np.unique(np.concatenate([np.linspace(0.0, pick.spot * 3.0, 3001), kinks]))
     vals = np.array([payoff(pick, float(s)) for s in grid])
     worst, best = float(vals.min()), float(vals.max())
     capped = best < payoff(pick, pick.spot * 3.0) - 1e-6 or abs(best - float(vals[-1])) < 1e-6

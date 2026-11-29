@@ -353,3 +353,26 @@ def test_picks_are_logged_only_when_append_rows_is_called(tmp_path):
     rows = pick_rows([pk], date(2026, 11, 3))
     assert not log.exists()                       # building rows writes nothing
     assert append_rows(log, rows) == 1 and append_rows(log, rows) == 0
+
+
+def test_market_open_today_reads_tradier_calendar(monkeypatch):
+    import io
+    import json as _json
+    from asym_brief import providers
+
+    body = _json.dumps({"calendar": {"days": {"day": [
+        {"date": "2026-11-26", "status": "closed"}, {"date": "2026-11-27", "status": "open"}]}}}).encode()
+    monkeypatch.setenv("TRADIER_TOKEN", "x")
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: io.BytesIO(body))
+    assert providers.market_open_today(date(2026, 11, 27)) is True
+    assert providers.market_open_today(date(2026, 11, 26)) is False
+
+
+def test_collar_worst_case_matches_the_floor_exactly():
+    from asym_brief.structures import Leg, Pick
+
+    pk = Pick(id="c", ticker="T", structure="Collar", expiry=date(2026, 12, 18), dte=55, spot=331.58,
+              legs=[Leg("stock", 1, None, 331.58), Leg("put", 1, 340.0, 14.78), Leg("call", -1, 380.0, 0.56)],
+              metrics={}, prong="protect")
+    k = charts.key_numbers(pk)
+    assert k["worst"] == pytest.approx((340.0 - 331.58 - 14.78 + 0.56) * 100, abs=1e-6)

@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --push-only: send to subscribers if every safety gate passed, else save a draft and exit 2")
     ap.add_argument("--log-sent", action="store_true",
                     help="append the picks of the issue in --out to the public log (run only after a real send)")
+    ap.add_argument("--market-open-today", action="store_true",
+                    help="exit 0 if the US market is open today (Tradier calendar), 3 if closed, 1 if it could not be checked")
     ap.add_argument("--tickers", help="comma-separated override of the configured universe")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -33,6 +35,16 @@ def main(argv: list[str] | None = None) -> int:
     cfg = json.loads(Path(args.config).read_text())
     if args.tickers:
         cfg["universe"]["tickers"] = [t.strip().upper() for t in args.tickers.split(",")]
+    if args.market_open_today:
+        from .providers import market_open_today
+
+        try:
+            is_open = market_open_today()
+        except Exception as exc:
+            print("could not check the market calendar:", exc)
+            return 1
+        print("market open today:", is_open)
+        return 0 if is_open else 3
     if args.log_sent:
         from .track import append_rows
 

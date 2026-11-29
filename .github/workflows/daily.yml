@@ -5,13 +5,17 @@ name: daily-brief
 #   2. Saves the pick log and chart images back to the repo, so history and old emails never break.
 #   3. Publishes the landing page, privacy/terms pages, charts and track-record page to GitHub Pages.
 #   4. Only AFTER the site is live, pushes the issue to Buttondown.
-# Scheduled runs (Tuesday morning) SEND automatically, but only if every safety gate in asym_brief/gates.py
-# passed. If a gate fails, the issue is saved as a Buttondown DRAFT, the run is marked failed, and a GitHub
-# issue is opened so GitHub emails Andrew. Manual runs only make a draft unless "send" is ticked.
+# The job runs at 8am New York time on every day the US market is open and refreshes the site and track record.
+# GitHub cron is UTC only, so two crons are listed and the "plan" job lets only the one that matches the
+# current EDT/EST offset proceed. The EMAIL goes out once a week, on Tuesdays (the signup page promises one
+# email a week), and only if every safety gate in asym_brief/gates.py passed. If a gate fails, the issue is
+# saved as a Buttondown DRAFT, the run is marked failed, and a GitHub issue is opened so GitHub emails Andrew.
+# Manual runs only make a draft unless "send" is ticked.
 
 on:
   schedule:
-    - cron: "30 12 * * 2"   # Tuesday 12:30 UTC = 8:30am EDT / 7:30am EST, using Monday's close
+    - cron: "0 12 * * 1-5"   # 8:00am EDT (summer)
+    - cron: "0 13 * * 1-5"   # 8:00am EST (winter)
   workflow_dispatch:
     inputs:
       dry_run:
@@ -31,7 +35,44 @@ permissions:
   contents: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      send: ${{ steps.plan.outputs.send }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - id: plan
+        env:
+          TRADIER_TOKEN: ${{ secrets.TRADIER_TOKEN }}
+          SCHEDULE: ${{ github.event.schedule }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "send=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          offset=$(TZ=America/New_York date +%z)
+          if [ "$offset" = "-0400" ]; then want="0 12 * * 1-5"; else want="0 13 * * 1-5"; fi
+          if [ "$SCHEDULE" != "$want" ]; then
+            echo "Wrong-season cron ($SCHEDULE, New York offset $offset); skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "send=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          code=0; python3 -m asym_brief.cli --market-open-today || code=$?
+          if [ "$code" = "3" ]; then
+            echo "Market closed today; skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "send=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          if [ "$(TZ=America/New_York date +%u)" = "2" ]; then echo "send=true" >> "$GITHUB_OUTPUT"; else echo "send=false" >> "$GITHUB_OUTPUT"; fi
+
   build:
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -105,8 +146,8 @@ jobs:
         uses: actions/deploy-pages@v4
 
   draft:
-    needs: deploy
-    if: ${{ !inputs.dry_run }}
+    needs: [plan, deploy]
+    if: ${{ !inputs.dry_run && needs.plan.outputs.send == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

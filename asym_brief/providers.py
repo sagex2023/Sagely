@@ -257,6 +257,24 @@ class SnapshotProvider:
         return self._chain.copy()
 
 
+def market_open_today(today: date | None = None) -> bool:
+    """True if the US market is open for trading on `today` (default: today in New York). Needs TRADIER_TOKEN."""
+    import json
+    import os
+    import urllib.request
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    today = today or datetime.now(ZoneInfo("America/New_York")).date()
+    base = ("https://sandbox.tradier.com" if os.environ.get("TRADIER_ENV") == "sandbox" else "https://api.tradier.com") + "/v1"
+    req = urllib.request.Request(f"{base}/markets/calendar?month={today.month}&year={today.year}",
+                                 headers={"Authorization": f"Bearer {os.environ['TRADIER_TOKEN']}", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        days = json.loads(r.read())["calendar"]["days"]["day"]
+    days = days if isinstance(days, list) else [days]
+    return any(d["date"] == today.isoformat() and d["status"] == "open" for d in days)
+
+
 def get_provider(name: str, **kw) -> Provider:
     if name == "fixture":
         return FixtureProvider(**kw)

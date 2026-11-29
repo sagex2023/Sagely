@@ -1,0 +1,38 @@
+name: watchdog
+
+# Every Tuesday evening: if the market was open and no issue was logged as sent today, open a GitHub issue
+# (GitHub emails Andrew). Catches a run GitHub skipped, a run that never started, or a send that failed quietly.
+on:
+  schedule:
+    - cron: "0 22 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - env:
+          TRADIER_TOKEN: ${{ secrets.TRADIER_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=0; python3 -m asym_brief.cli --market-open-today || code=$?
+          if [ "$code" = "3" ]; then echo "Market closed today; nothing to check."; exit 0; fi
+          today=$(TZ=America/New_York date +%F)
+          if grep -q ",$today," data/picks_log.csv 2>/dev/null || grep -q "^[^,]*,$today," data/picks_log.csv 2>/dev/null; then
+            echo "An issue was sent and logged for $today."; exit 0
+          fi
+          if [ -n "$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'Weekly issue NOT sent' --json number -q '.[0].number')" ]; then
+            echo "An alert issue is already open; not adding another."; exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "No weekly issue was sent on $today" \
+            --body "The market was open but no sent issue was logged today. Check the daily-brief run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/daily.yml"
