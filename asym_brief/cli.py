@@ -28,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="append the picks of the issue in --out to the public log (run only after a real send)")
     ap.add_argument("--market-open-today", action="store_true",
                     help="exit 0 if the US market is open today (Tradier calendar), 3 if closed, 1 if it could not be checked")
+    ap.add_argument("--week-needs-send", action="store_true",
+                    help="exit 0 if no issue has been logged as sent this week (New York time), 4 if one has")
     ap.add_argument("--tickers", help="comma-separated override of the configured universe")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -35,6 +37,15 @@ def main(argv: list[str] | None = None) -> int:
     cfg = json.loads(Path(args.config).read_text())
     if args.tickers:
         cfg["universe"]["tickers"] = [t.strip().upper() for t in args.tickers.split(",")]
+    if args.week_needs_send:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from .track import sent_this_week
+
+        sent = sent_this_week(Path(args.log), datetime.now(ZoneInfo("America/New_York")).date())
+        print("issue already sent this week:", sent)
+        return 4 if sent else 0
     if args.market_open_today:
         from .providers import market_open_today
 

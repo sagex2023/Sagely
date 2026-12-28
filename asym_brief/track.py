@@ -18,6 +18,17 @@ from .structures import Pick
 FIELDS = ["id", "asof", "ticker", "structure", "expiry", "spot", "legs", "metrics"]
 
 
+def sent_this_week(path: Path, today: date) -> bool:
+    """True if an issue was already logged as sent in the Monday-to-Sunday week containing `today`."""
+    from datetime import timedelta
+
+    if not path.exists():
+        return False
+    monday = today - timedelta(days=today.weekday())
+    with path.open() as f:
+        return any(monday <= date.fromisoformat(r["asof"]) <= today for r in csv.DictReader(f))
+
+
 def pick_rows(picks: list[Pick], asof: date) -> list[dict]:
     return [{"id": p.id, "asof": asof.isoformat(), "ticker": p.ticker, "structure": p.structure,
              "expiry": p.expiry.isoformat(), "spot": p.spot,

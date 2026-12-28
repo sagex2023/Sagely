@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 from bisect import bisect_left
 from datetime import date
+from pathlib import Path
 
 log = logging.getLogger("asym_brief")
 
@@ -83,14 +85,44 @@ def fetch_treasury_curve(year: int | None = None, timeout: int = 60, attempts: i
     return BillCurve(parse_treasury_csv(r.text), source="US Treasury par yield curve")
 
 
-def load_curve(cfg: dict, live: bool = False) -> BillCurve:
-    """Static override in config wins; then live Treasury (if asked and reachable); then flat default."""
+CACHE_PATH = Path("data/last_curve.json")
+CACHE_MAX_AGE_DAYS = 14
+
+
+def _save_cache(curve: BillCurve, path: Path, today: date) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"fetched": today.isoformat(), "points": {str(d): y for d, y in curve.points}}))
+
+
+def _load_cache(path: Path, today: date) -> BillCurve | None:
+    """The last good Treasury curve, if it is recent enough to still be a fair benchmark."""
+    try:
+        d = json.loads(path.read_text())
+        fetched = date.fromisoformat(d["fetched"])
+        if (today - fetched).days > CACHE_MAX_AGE_DAYS:
+            return None
+        return BillCurve({int(k): float(v) for k, v in d["points"].items()},
+                         source=f"US Treasury par yield curve (saved {fetched.isoformat()})")
+    except Exception:
+        return None
+
+
+def load_curve(cfg: dict, live: bool = False, cache_path: Path = CACHE_PATH, today: date | None = None) -> BillCurve:
+    """Static override wins; then live Treasury (saved for later); then the last saved Treasury curve
+    (up to 14 days old); then the flat default, which the send gates refuse."""
+    today = today or date.today()
     static = cfg.get("bill_curve")
     if static:
         return BillCurve({int(k): float(v) for k, v in static.items()}, source="config override")
     if live:
         try:
-            return fetch_treasury_curve()
+            curve = fetch_treasury_curve()
+            _save_cache(curve, cache_path, today)
+            return curve
         except Exception as exc:
+            cached = _load_cache(cache_path, today)
+            if cached:
+                log.warning("Treasury curve unavailable (%s); using the saved curve from %s", exc, cached.source)
+                return cached
             log.warning("Treasury curve unavailable (%s); using flat default", exc)
     return flat_curve(cfg["risk_free_default"])

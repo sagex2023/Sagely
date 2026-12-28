@@ -376,3 +376,32 @@ def test_collar_worst_case_matches_the_floor_exactly():
               metrics={}, prong="protect")
     k = charts.key_numbers(pk)
     assert k["worst"] == pytest.approx((340.0 - 331.58 - 14.78 + 0.56) * 100, abs=1e-6)
+
+
+def test_treasury_falls_back_to_the_last_saved_curve(tmp_path, monkeypatch):
+    from asym_brief import rates
+
+    cache = tmp_path / "curve.json"
+    good = BillCurve({30: 0.04, 365: 0.035}, source="US Treasury par yield curve")
+    monkeypatch.setattr(rates, "fetch_treasury_curve", lambda: good)
+    assert rates.load_curve(CFG, live=True, cache_path=cache, today=date(2026, 12, 1)).source == good.source
+    assert cache.exists()
+
+    def boom():
+        raise TimeoutError("slow")
+    monkeypatch.setattr(rates, "fetch_treasury_curve", boom)
+    c = rates.load_curve(CFG, live=True, cache_path=cache, today=date(2026, 12, 8))
+    assert "saved 2026-12-01" in c.source and c.at(30) == pytest.approx(0.04)
+    assert rates.load_curve(CFG, live=True, cache_path=cache, today=date(2026, 12, 20)).source == "flat default"  # too old
+    assert rates.load_curve(CFG, live=True, cache_path=tmp_path / "none.json", today=date(2026, 12, 8)).source == "flat default"
+
+
+def test_sent_this_week(tmp_path):
+    from asym_brief.track import append_rows, sent_this_week
+
+    log = tmp_path / "l.csv"
+    assert not sent_this_week(log, date(2026, 12, 29))
+    append_rows(log, [{"id": "a", "asof": "2026-12-22", "ticker": "X", "structure": "S", "expiry": "2027-01-15",
+                       "spot": 1, "legs": "[]", "metrics": "{}"}])
+    assert sent_this_week(log, date(2026, 12, 24))        # same week (Mon Dec 21 - Sun Dec 27)
+    assert not sent_this_week(log, date(2026, 12, 29))    # the next week needs its own send
